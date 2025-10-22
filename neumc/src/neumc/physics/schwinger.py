@@ -1,18 +1,19 @@
 import torch
 
+from itertools import product
 from neumc.utils.batch_function import batch_function
 from neumc.physics.u1 import U1GaugeAction
 
 
 def Hopping(u, device, *, float_dtype=torch.complex64):
-    id = torch.eye(2, device=device)
+    id = torch.eye(2, device=device, dtype=float_dtype)
     pauli = torch.tensor(
         [
             [[0, 1], [1, 0]],
             [[0, -1.0j], [1.0j, 0]],
             [[1, 0], [0, -1]],
         ],
-        dtype=torch.cfloat,
+        dtype=float_dtype,
         device=device,
     )
     L = u.shape[-1]
@@ -20,54 +21,46 @@ def Hopping(u, device, *, float_dtype=torch.complex64):
         (u.shape[0], 2 * L * L, 2 * L * L), dtype=float_dtype, device=device
     )
 
-    for x0 in range(0, L):
-        for x1 in range(0, L):
-            x = L * x1 + x0
-            # mu=1
-            y1 = x1
-            y0 = x0 + 1
-            if y0 >= L:
-                y0 -= L
-            y = L * y1 + y0
-            assert x != y
-            M[:, 2 * y : 2 * y + 2, 2 * x : 2 * x + 2] = (id + pauli[1]) * torch.exp(
-                -1.0j * u[:, 1, x1, x0]
-            ).reshape(-1, 1, 1)
-            y0 = x0 - 1
-            if y0 < 0:
-                y0 += L
-            y = L * y1 + y0
-            assert x != y
-            M[:, 2 * y : 2 * y + 2, 2 * x : 2 * x + 2] = (id - pauli[1]) * torch.exp(
-                1.0j * u[:, 1, y1, y0]
-            ).reshape(-1, 1, 1)
+    x0 = torch.arange(0, L, device=device)
+    x1 = torch.arange(0, L, device=device)
 
-            # mu=0
-            sign = 1
-            y0 = x0
-            y1 = x1 + 1
-            if y1 >= L:
-                y1 -= L
-                sign = -1
-            y = L * y1 + y0
-            assert x != y
-            M[:, 2 * y : 2 * y + 2, 2 * x : 2 * x + 2] = (
-                sign
-                * (id + pauli[0])
-                * torch.exp(-1.0j * u[:, 0, x1, x0]).reshape(-1, 1, 1)
-            )
-            sign = 1
-            y1 = x1 - 1
-            if y1 < 0:
-                y1 += L
-                sign = -1
-            y = L * y1 + y0
-            assert x != y
-            M[:, 2 * y : 2 * y + 2, 2 * x : 2 * x + 2] = (
-                sign
-                * (id - pauli[0])
-                * torch.exp(1.0j * u[:, 0, y1, y0]).reshape(-1, 1, 1)
-            )
+    x0, x1 = torch.meshgrid(x0, x1, indexing="ij")
+
+    x = L * x1 + x0
+    y1 = x1
+    for sign in (1, -1):
+        y0 = x0 + sign
+        if sign == 1:
+            y0 = torch.where(y0 >= L, y0 - L, y0)
+            temp = torch.exp(sign * -1.0j * u[:, 1, x1, x0])
+        else:
+            y0 = torch.where(y0 < 0, y0 + L, y0)
+            temp = torch.exp(sign * -1.0j * u[:, 1, y1, y0])
+        y = L * y1 + y0
+
+        assert torch.all(x != y)
+
+        for i, j in product(range(0, 2), range(0, 2)):
+            M[:, 2 * y + i, 2 * x + j] = (id + sign * pauli[1])[i, j] * temp
+
+    y0 = x0
+    for sign in (1, -1):
+        y1 = x1 + sign
+        if sign == 1:
+            sign_tensor = torch.where(y1 >= L, -1, 1)
+            y1 = torch.where(y1 >= L, y1 - L, y1)
+            temp = sign_tensor * torch.exp(sign * -1.0j * u[:, 0, x1, x0])
+        else:
+            sign_tensor = torch.where(y1 < 0, -1, 1)
+            y1 = torch.where(y1 < 0, y1 + L, y1)
+            temp = sign_tensor * torch.exp(sign * -1.0j * u[:, 0, y1, y0])
+
+        y = L * y1 + y0
+
+        assert torch.all(x != y)
+
+        for i, j in product(range(0, 2), range(0, 2)):
+            M[:, 2 * y + i, 2 * x + j] = (id + sign * pauli[0])[i, j] * temp
 
     return M
 
