@@ -155,16 +155,17 @@ def torch_bootstrap(obs, *, n_samples, binsize, logweights=None):
     """
 
     n_bins = len(obs) // binsize
-    xb = torch.stack(torch.tensor_split(obs, n_bins), dim=0)
+    length = n_bins*binsize
+    xb = torch.stack(torch.tensor_split(obs[:length], n_bins), dim=0)
 
     boots = []
     if logweights is not None:
         weights = torch.exp(logweights - torch.max(logweights))
-        bweights = torch.stack(torch.tensor_split(weights, n_bins), dim=0)
+        bweights = torch.stack(torch.tensor_split(weights[:length], n_bins), dim=0)
 
     for i in range(n_samples):
         idx = torch.from_numpy(np.random.choice(n_bins, n_bins))
-        bsample = xb[idx].view((n_bins * binsize, *obs.shape[1:]))
+        bsample = xb[idx].view((length, *obs.shape[1:]))
         if logweights is not None:
             bwsample = bweights[idx].ravel()
             norm = torch.mean(bwsample)
